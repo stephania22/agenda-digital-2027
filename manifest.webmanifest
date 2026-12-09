@@ -1,0 +1,9 @@
+{
+  "name": "Agenda 2027",
+  "short_name": "Agenda 2027",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f7f5ef",
+  "theme_color": "#26352f",
+  "icons": []
+}

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#26352f">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Agenda 2027</title>
+<style>
+:root{--ink:#26352f;--paper:#f7f5ef;--line:#d8d3c7}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--ink);color:white;padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header strong{margin-right:auto}button,.filebtn{border:0;border-radius:9px;padding:9px 12px;background:#fff;color:var(--ink);font-weight:600;cursor:pointer}
+button:disabled{opacity:.4}main{max-width:900px;margin:auto;padding:12px}
+#tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+#tools button.active{background:#d9e7dc;outline:2px solid #6b8c76}
+#tools input[type=color]{width:38px;height:36px;border:0;background:transparent}
+#stage{position:relative;margin:auto;background:white;box-shadow:0 2px 14px #0002;max-width:100%;touch-action:none}
+#pdfCanvas{display:block;width:100%;height:auto}
+#drawCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#status{text-align:center;color:#666;font-size:13px;margin:9px}
+#empty{text-align:center;padding:35px 18px;border:2px dashed var(--line);border-radius:14px;background:#fff}
+#empty p{line-height:1.5}input[type=file]{display:none}
+footer{font-size:12px;color:#666;text-align:center;padding:20px}
+</style>
+</head>
+<body>
+<header><strong>Agenda 2027</strong>
+<button id="openBtn">Abrir agenda PDF</button>
+<button id="backupBtn" disabled>Guardar copia</button>
+<button id="restoreBtn">Importar copia</button>
+<button id="installBtn" hidden>Instalar</button>
+<input id="pdfFile" type="file" accept="application/pdf">
+<input id="backupFile" type="file" accept="application/json">
+</header>
+<main>
+<div id="empty"><h2>Tu agenda digital 2027</h2>
+<p>Abre el PDF de la agenda para empezar. Tus anotaciones se guardarán en este dispositivo y navegador.</p>
+<button id="emptyOpen">Seleccionar agenda PDF</button></div>
+<div id="tools" hidden>
+<button id="prev">← Anterior</button><span id="pageLabel">Página 1</span><button id="next">Siguiente →</button>
+<button id="pen" class="active">✎ Lápiz</button><button id="eraser">Borrador</button>
+<input id="color" type="color" value="#d33b35" aria-label="Color del lápiz">
+<button id="clear">Borrar página</button>
+</div>
+<div id="stage" hidden><canvas id="pdfCanvas"></canvas><canvas id="drawCanvas"></canvas></div>
+<div id="status"></div>
+</main>
+<footer>Las notas son privadas en este dispositivo. Usa «Guardar copia» para conservarlas o trasladarlas.</footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const $=id=>document.getElementById(id);
+let db, pdfDoc, page=1, mode='pen', drawing=false, last=null, pdfBytes=null, deferredInstall;
+const DB='agenda2027-local', STORE='data';
+const request=indexedDB.open(DB,1);
+request.onupgradeneeded=()=>request.result.createObjectStore(STORE);
+request.onsuccess=()=>{db=request.result;loadSaved()};
+function put(key,value){return new Promise((ok,no)=>{const t=db.transaction(STORE,'readwrite');t.objectStore(STORE).put(value,key);t.oncomplete=ok;t.onerror=()=>no(t.error)})}
+function get(key){return new Promise(ok=>{const t=db.transaction(STORE);const r=t.objectStore(STORE).get(key);r.onsuccess=()=>ok(r.result)})}
+function del(key){return new Promise(ok=>{const t=db.transaction(STORE,'readwrite');t.objectStore(STORE).delete(key);t.oncomplete=ok})}
+async function loadSaved(){
+ const saved=await get('pdf');
+ if(saved){pdfBytes=saved;await openPdf(saved);return}
+ try{
+  $('status').textContent='Cargando Agenda 2027…';
+  const parts=[];
+  for(let i=1;i<=3;i++){
+   const name='./agenda.part'+String(i).padStart(2,'0');
+   const response=await fetch(name);
+   if(!response.ok){if(i===1)throw new Error('No se encontró el archivo de la agenda');break}
+   parts.push(await response.arrayBuffer());
+  }
+  const total=parts.reduce((n,p)=>n+p.byteLength,0),joined=new Uint8Array(total);
+  let offset=0;for(const part of parts){joined.set(new Uint8Array(part),offset);offset+=part.byteLength}
+  const bytes=joined.buffer;
+  await put('pdf',bytes);
+  await openPdf(bytes);
+ }catch(err){
+  $('status').textContent='Selecciona el PDF de la agenda para empezar.';
+ }
+}
+async function openPdf(bytes){pdfBytes=bytes;pdfDoc=await pdfjsLib.getDocument({data:bytes.slice(0)}).promise;$('empty').hidden=true;$('tools').hidden=false;$('stage').hidden=false;$('backupBtn').disabled=false;page=1;await renderPage()}
+async function renderPage(){
+ const p=await pdfDoc.getPage(page),v=p.getViewport({scale:1.45}),c=$('pdfCanvas'),ctx=c.getContext('2d');
+ c.width=v.width;c.height=v.height;$('drawCanvas').width=v.width;$('drawCanvas').height=v.height;
+ $('stage').style.width='min(100%, '+v.width+'px)';
+ await p.render({canvasContext:ctx,viewport:v}).promise;
+ const saved=await get('page-'+page),d=$('drawCanvas').getContext('2d');d.clearRect(0,0,v.width,v.height);
+ if(saved){const im=new Image();im.onload=()=>d.drawImage(im,0,0);im.src=saved}
+ $('pageLabel').textContent=`Página ${page} de ${pdfDoc.numPages}`;$('prev').disabled=page===1;$('next').disabled=page===pdfDoc.numPages;
+ $('status').textContent='Cambios guardados automáticamente en este dispositivo.';
+}
+let saveTimer;
+function saveDrawing(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>put('page-'+page,$('drawCanvas').toDataURL('image/png')),350)}
+function point(e){const r=$('drawCanvas').getBoundingClientRect();return{x:(e.clientX-r.left)*$('drawCanvas').width/r.width,y:(e.clientY-r.top)*$('drawCanvas').height/r.height}}
+$('drawCanvas').addEventListener('pointerdown',e=>{drawing=true;$('drawCanvas').setPointerCapture(e.pointerId);last=point(e)});
+$('drawCanvas').addEventListener('pointermove',e=>{if(!drawing)return;const p=point(e),ctx=$('drawCanvas').getContext('2d');ctx.lineCap='round';ctx.lineJoin='round';ctx.lineWidth=mode==='eraser'?24:3.5;ctx.globalCompositeOperation=mode==='eraser'?'destination-out':'source-over';ctx.strokeStyle=$('color').value;ctx.beginPath();ctx.moveTo(last.x,last.y);ctx.lineTo(p.x,p.y);ctx.stroke();last=p;saveDrawing()});
+function stop(){drawing=false;last=null;saveDrawing()}
+$('drawCanvas').addEventListener('pointerup',stop);$('drawCanvas').addEventListener('pointercancel',stop);
+$('openBtn').onclick=$('emptyOpen').onclick=()=>$('pdfFile').click();
+$('pdfFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const b=await f.arrayBuffer();await put('pdf',b);await openPdf(b)};
+$('prev').onclick=async()=>{if(page>1){page--;await renderPage()}};
+$('next').onclick=async()=>{if(page<pdfDoc.numPages){page++;await renderPage()}};
+$('pen').onclick=()=>{mode='pen';$('pen').classList.add('active');$('eraser').classList.remove('active')};
+$('eraser').onclick=()=>{mode='eraser';$('eraser').classList.add('active');$('pen').classList.remove('active')};
+$('clear').onclick=async()=>{if(confirm('¿Borrar todas las anotaciones de esta página?')){$('drawCanvas').getContext('2d').clearRect(0,0,$('drawCanvas').width,$('drawCanvas').height);await del('page-'+page)}};
+$('backupBtn').onclick=async()=>{const tx=db.transaction(STORE),store=tx.objectStore(STORE),keys=await new Promise(ok=>{const r=store.getAllKeys();r.onsuccess=()=>ok(r.result)}),notes={};for(const k of keys)if(String(k).startsWith('page-'))notes[k]=await get(k);const blob=new Blob([JSON.stringify({app:'Agenda 2027',version:1,notes})],{type:'application/json'});download(blob,'copia-anotaciones-agenda-2027.json')};
+$('restoreBtn').onclick=()=>$('backupFile').click();
+$('backupFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const data=JSON.parse(await f.text());for(const [k,v] of Object.entries(data.notes||{}))await put(k,v);alert('Copia importada. Abre o vuelve a cargar la agenda para ver las anotaciones.');if(pdfDoc)await renderPage()}catch{alert('No se pudo leer esa copia.')}};
+function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();URL.revokeObjectURL(a.href)}
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;$('installBtn').hidden=false});
+$('installBtn').onclick=async()=>{if(deferredInstall){deferredInstall.prompt();deferredInstall=null}};
+if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+</script>
+</body></html>
